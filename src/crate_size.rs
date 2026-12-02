@@ -138,7 +138,7 @@ mod test {
     }
 
     fn sha256_hex(contents: &[u8]) -> String {
-        format!("{:x}", sha2::Sha256::digest(contents))
+        hex::encode(sha2::Sha256::digest(contents))
     }
 
     #[test]

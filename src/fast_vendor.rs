@@ -621,11 +621,11 @@ fn file_sha256(path: &Path) -> anyhow::Result<String> {
         }
         hasher.update(&buffer[..len]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn bytes_sha256(bytes: &[u8]) -> String {
-    format!("{:x}", sha2::Sha256::digest(bytes))
+    hex::encode(sha2::Sha256::digest(bytes))
 }
 
 fn remove_existing_path(path: &Path) -> anyhow::Result<()> {

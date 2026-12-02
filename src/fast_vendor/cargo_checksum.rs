@@ -131,7 +131,7 @@ mod tests {
         assert!(cksums.contains_key("a.txt"));
         assert!(cksums.contains_key("sub/b.txt"));
 
-        let expected_a = format!("{:x}", sha2::Sha256::digest(b"hello"));
+        let expected_a = hex::encode(sha2::Sha256::digest(b"hello"));
         assert_eq!(cksums["a.txt"], expected_a);
     }
 }

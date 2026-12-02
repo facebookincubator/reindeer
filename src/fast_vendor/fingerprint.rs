@@ -133,7 +133,7 @@ fn expected_registry_archive_fingerprint(
                     format!("failed to read archive entry {}", entry_path.display())
                 })?;
                 if n == 0 {
-                    break format!("{:x}", sha.finalize());
+                    break hex::encode(sha.finalize());
                 }
                 sha.update(&buf[..n]);
                 if let Some(contents) = cargo_toml_contents.as_mut() {
