@@ -15,12 +15,6 @@ use std::rc::Rc;
 
 use anyhow::Context;
 use async_trait::async_trait;
-use cargo::core::Dependency;
-use cargo::core::GitReference;
-use cargo::core::Package as CargoPackage;
-use cargo::core::PackageId;
-use cargo::core::SourceId;
-use cargo::core::dependency::DepKind;
 use cargo::sources::IndexSummary;
 use cargo::sources::source::MaybePackage;
 use cargo::sources::source::QueryKind;
@@ -28,6 +22,12 @@ use cargo::sources::source::Source as CargoSource;
 use cargo::util::OptVersionReq;
 use cargo::util::cache_lock::CacheLockMode;
 use cargo::util::interning::InternedString;
+use cargo::workspace::Dependency;
+use cargo::workspace::GitReference;
+use cargo::workspace::Package as CargoPackage;
+use cargo::workspace::PackageId;
+use cargo::workspace::SourceId;
+use cargo::workspace::dependency::DepKind;
 use foldhash::HashMap;
 use semver::Version;
 use semver::VersionReq;
@@ -83,8 +83,8 @@ impl<'gctx> DeterministicSource<'gctx> {
 
     fn rewrite_summary(
         &self,
-        summary: cargo::core::Summary,
-    ) -> anyhow::Result<cargo::core::Summary> {
+        summary: cargo::workspace::Summary,
+    ) -> anyhow::Result<cargo::workspace::Summary> {
         let parent = summary.package_id();
         let mut dependencies = Vec::with_capacity(summary.dependencies().len());
         for dependency in summary.dependencies().iter().cloned() {
@@ -296,11 +296,11 @@ impl<'gctx> CargoSource for DeterministicSource<'gctx> {
 }
 
 pub(crate) fn resolve_ws_deterministically_with_original_sources<'gctx>(
-    workspace: &cargo::core::Workspace<'gctx>,
+    workspace: &cargo::workspace::Workspace<'gctx>,
     gctx: &'gctx cargo::GlobalContext,
     paths: &Paths,
     fixups_dir: &Path,
-) -> anyhow::Result<cargo::core::resolver::Resolve> {
+) -> anyhow::Result<cargo::resolver::Resolve> {
     let _cache_lock = gctx.acquire_package_cache_lock(CacheLockMode::DownloadExclusive)?;
     let source_config = cargo::sources::SourceConfigMap::empty(gctx)?;
     let previous_resolve = cargo::ops::load_pkg_lockfile(workspace)?;
@@ -314,7 +314,7 @@ pub(crate) fn resolve_ws_deterministically_with_original_sources<'gctx>(
             known_sources: Rc::new(source_ids.clone()),
             discovered_sources: Rc::clone(&discovered_sources),
         };
-        let mut registry = cargo::core::registry::PackageRegistry::new_with_source_config(
+        let mut registry = cargo::workspace::registry::PackageRegistry::new_with_source_config(
             gctx,
             source_config.clone(),
         )?;
@@ -390,19 +390,19 @@ fn lock_git_commit_hash(source_id: SourceId) -> SourceId {
 }
 
 fn resolve_with_previous_allowing_locked_yanked<'gctx>(
-    registry: &mut cargo::core::registry::PackageRegistry<'gctx>,
-    workspace: &cargo::core::Workspace<'gctx>,
-    previous_resolve: Option<&cargo::core::resolver::Resolve>,
+    registry: &mut cargo::workspace::registry::PackageRegistry<'gctx>,
+    workspace: &cargo::workspace::Workspace<'gctx>,
+    previous_resolve: Option<&cargo::resolver::Resolve>,
     keep_previous: Option<&dyn Fn(&PackageId) -> bool>,
-) -> anyhow::Result<cargo::core::resolver::Resolve> {
+) -> anyhow::Result<cargo::resolver::Resolve> {
     let mut whitelisted = BTreeSet::new();
     let mut register_patches = true;
     loop {
         match cargo::ops::resolve_with_previous(
             registry,
             workspace,
-            &cargo::core::resolver::CliFeatures::new_all(true),
-            cargo::core::resolver::HasDevUnits::Yes,
+            &cargo::resolver::CliFeatures::new_all(true),
+            cargo::resolver::HasDevUnits::Yes,
             previous_resolve,
             keep_previous,
             &[],
@@ -438,8 +438,8 @@ fn resolve_with_previous_allowing_locked_yanked<'gctx>(
 }
 
 fn deterministic_source_ids<'gctx>(
-    workspace: &cargo::core::Workspace<'gctx>,
-    previous_resolve: Option<&cargo::core::resolver::Resolve>,
+    workspace: &cargo::workspace::Workspace<'gctx>,
+    previous_resolve: Option<&cargo::resolver::Resolve>,
     gctx: &'gctx cargo::GlobalContext,
 ) -> anyhow::Result<BTreeSet<SourceId>> {
     let mut sources = deterministic_initial_sources(workspace, previous_resolve, gctx)?;
@@ -452,8 +452,8 @@ fn deterministic_source_ids<'gctx>(
 }
 
 fn deterministic_initial_sources<'gctx>(
-    workspace: &cargo::core::Workspace<'gctx>,
-    previous_resolve: Option<&cargo::core::resolver::Resolve>,
+    workspace: &cargo::workspace::Workspace<'gctx>,
+    previous_resolve: Option<&cargo::resolver::Resolve>,
     gctx: &'gctx cargo::GlobalContext,
 ) -> anyhow::Result<BTreeSet<SourceId>> {
     let mut sources = BTreeSet::new();
@@ -520,23 +520,15 @@ mod test {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::collections::BTreeSet;
-    use std::collections::HashSet;
     use std::fs;
     use std::path::PathBuf;
     use std::rc::Rc;
 
     use async_trait::async_trait;
-    use cargo::core::Dependency;
-    use cargo::core::Package;
-    use cargo::core::PackageId;
-    use cargo::core::SourceId;
-    use cargo::core::Summary;
-    use cargo::core::Workspace;
-    use cargo::core::registry::PackageRegistry;
-    use cargo::core::resolver::CliFeatures;
-    use cargo::core::resolver::HasDevUnits;
-    use cargo::core::resolver::Resolve;
-    use cargo::core::resolver::ResolveVersion;
+    use cargo::resolver::CliFeatures;
+    use cargo::resolver::HasDevUnits;
+    use cargo::resolver::Resolve;
+    use cargo::resolver::ResolveVersion;
     use cargo::sources::IndexSummary;
     use cargo::sources::SourceConfigMap;
     use cargo::sources::source::MaybePackage;
@@ -544,6 +536,15 @@ mod test {
     use cargo::sources::source::Source as CargoSource;
     use cargo::util::Graph;
     use cargo::util::OptVersionReq;
+    use cargo::util::VersionReqMatchMode;
+    use cargo::util::data_structures::HashSet;
+    use cargo::workspace::Dependency;
+    use cargo::workspace::Package;
+    use cargo::workspace::PackageId;
+    use cargo::workspace::SourceId;
+    use cargo::workspace::Summary;
+    use cargo::workspace::Workspace;
+    use cargo::workspace::registry::PackageRegistry;
     use foldhash::HashMap;
     use semver::Version;
     use semver::VersionReq;
@@ -744,7 +745,7 @@ mod test {
                 {
                     continue;
                 }
-                if dep.matches(summary) {
+                if dep.matches(summary, VersionReqMatchMode::Default) {
                     let package_id = summary.package_id();
                     if self.yanked.contains(&package_id) {
                         if kind == QueryKind::RejectedVersions

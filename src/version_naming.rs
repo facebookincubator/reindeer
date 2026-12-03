@@ -151,12 +151,12 @@ mod tests {
         }
     }
 
-    fn test_package_id(name: &str, version: &str) -> cargo::core::PackageId {
-        use cargo::core::PackageId;
+    fn test_package_id(name: &str, version: &str) -> cargo::workspace::PackageId {
         use cargo::util::interning::InternedString;
+        use cargo::workspace::PackageId;
 
         let ver = Version::parse(version).unwrap();
-        let source_id = cargo::core::SourceId::from_url(
+        let source_id = cargo::workspace::SourceId::from_url(
             "registry+https://github.com/rust-lang/crates.io-index",
         )
         .unwrap();

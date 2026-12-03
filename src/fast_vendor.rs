@@ -28,12 +28,12 @@ use std::thread;
 
 use anyhow::Context;
 use anyhow::bail;
-use cargo::core::Package;
-use cargo::core::PackageId;
-use cargo::core::SourceId;
 use cargo::sources::GitSource;
 use cargo::sources::source::Source;
 use cargo::util::cache_lock::CacheLockMode;
+use cargo::workspace::Package;
+use cargo::workspace::PackageId;
+use cargo::workspace::SourceId;
 use sha2::Digest as _;
 
 use crate::Args;
@@ -73,7 +73,7 @@ enum PendingMaterialization {
     LoadFromPackageSet,
 }
 
-fn package_ids_to_materialize(resolve: &cargo::core::resolver::Resolve) -> Vec<PackageId> {
+fn package_ids_to_materialize(resolve: &cargo::resolver::Resolve) -> Vec<PackageId> {
     resolve
         .iter()
         .filter(|pkg_id| !pkg_id.source_id().is_path())
@@ -445,7 +445,7 @@ fn load_expected_crates(
             for (index, source_id) in source_ids_to_load.iter().copied().enumerate() {
                 let source: Box<dyn Source> = if source_id.is_git() {
                     eprintln!("Fetching git source {source_id}...");
-                    let mut git_source = GitSource::new(source_id, gctx)
+                    let git_source = GitSource::new(source_id, gctx)
                         .with_context(|| format!("failed to load original source {source_id}"))?;
                     git_source
                         .read_packages()
@@ -468,7 +468,7 @@ fn load_expected_crates(
         }
 
         let package_set =
-            cargo::core::PackageSet::new(package_load_ids, original_source_map, gctx)?;
+            cargo::workspace::PackageSet::new(package_load_ids, original_source_map, gctx)?;
         eprintln!(
             "Downloading/materializing {} git or missing-cache crate(s)...",
             package_load_ids.len(),
@@ -831,7 +831,8 @@ fn prepare_package_for_vendor(
                             .into_os_string()
                             .into_string()
                             .map_err(|_err| anyhow::format_err!("non-UTF8 `package.build`"))?;
-                        included_scripts.push(cargo::util::toml::normalize_path_string_sep(path));
+                        included_scripts
+                            .push(cargo::workspace::parser::normalize_path_string_sep(path));
                     } else {
                         gctx.shell().warn(format!(
                             "ignoring `package.build` entry `{}` as it is not included in the published package",
@@ -854,7 +855,7 @@ fn prepare_package_for_vendor(
         }
 
         manifest.lib = if let Some(target) = &manifest.lib {
-            cargo::util::toml::prepare_target_for_publish(
+            cargo::workspace::parser::prepare_target_for_publish(
                 target,
                 Some(packaged_files),
                 "library",
@@ -863,25 +864,25 @@ fn prepare_package_for_vendor(
         } else {
             None
         };
-        manifest.bin = cargo::util::toml::prepare_targets_for_publish(
+        manifest.bin = cargo::workspace::parser::prepare_targets_for_publish(
             manifest.bin.as_ref(),
             Some(packaged_files),
             "binary",
             gctx,
         )?;
-        manifest.example = cargo::util::toml::prepare_targets_for_publish(
+        manifest.example = cargo::workspace::parser::prepare_targets_for_publish(
             manifest.example.as_ref(),
             Some(packaged_files),
             "example",
             gctx,
         )?;
-        manifest.test = cargo::util::toml::prepare_targets_for_publish(
+        manifest.test = cargo::workspace::parser::prepare_targets_for_publish(
             manifest.test.as_ref(),
             Some(packaged_files),
             "test",
             gctx,
         )?;
-        manifest.bench = cargo::util::toml::prepare_targets_for_publish(
+        manifest.bench = cargo::workspace::parser::prepare_targets_for_publish(
             manifest.bench.as_ref(),
             Some(packaged_files),
             "benchmark",
@@ -896,7 +897,7 @@ fn prepare_package_for_vendor(
     let source_id = pkg.package_id().source_id();
     let mut warnings = Default::default();
     let mut errors = Default::default();
-    let manifest = cargo::util::toml::to_real_manifest(
+    let manifest = cargo::workspace::parser::to_real_manifest(
         contents.map(str::to_owned),
         document.cloned(),
         original_toml,
@@ -995,15 +996,15 @@ pub(crate) fn cleanup_extern_crates(config: &Config, paths: &Paths) -> anyhow::R
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::collections::HashMap;
     use std::fs;
     use std::path::Path;
 
-    use cargo::core::PackageId;
-    use cargo::core::SourceId;
-    use cargo::core::resolver::Resolve;
-    use cargo::core::resolver::ResolveVersion;
+    use cargo::resolver::Resolve;
+    use cargo::resolver::ResolveVersion;
     use cargo::util::Graph;
+    use cargo::util::data_structures::HashMap;
+    use cargo::workspace::PackageId;
+    use cargo::workspace::SourceId;
 
     use crate::config::Config;
     use crate::fast_vendor::collect_vendor_cleanup_entries;
@@ -1030,7 +1031,7 @@ mod tests {
         packages: impl IntoIterator<Item = (PackageId, Option<&'static str>)>,
     ) -> Resolve {
         let mut graph = Graph::new();
-        let mut checksums = HashMap::new();
+        let mut checksums = HashMap::default();
         for (pkg_id, checksum) in packages {
             graph.add(pkg_id);
             checksums.insert(pkg_id, checksum.map(str::to_owned));

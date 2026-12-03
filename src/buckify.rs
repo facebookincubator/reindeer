@@ -35,7 +35,7 @@ use std::thread;
 
 use anyhow::Context;
 use anyhow::bail;
-use cargo::core::PackageId;
+use cargo::workspace::PackageId;
 use fnv::FnvHasher;
 use foldhash::HashMap;
 use foldhash::HashSet;

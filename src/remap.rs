@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use cargo::core::GitReference;
-use cargo::core::SourceId;
 use cargo::sources::CRATES_IO_REGISTRY;
+use cargo::workspace::GitReference;
+use cargo::workspace::SourceId;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -110,7 +110,7 @@ mod tests {
     fn test_generate_vendor_config_uses_relative_vendor_dir() {
         let mut sources = BTreeSet::new();
         sources.insert(
-            cargo::core::SourceId::from_url(
+            cargo::workspace::SourceId::from_url(
                 "registry+https://github.com/rust-lang/crates.io-index",
             )
             .expect("valid registry URL"),
@@ -145,9 +145,10 @@ mod tests {
     #[test]
     fn test_generate_vendor_config_git_source() {
         let mut sources = BTreeSet::new();
-        let sid =
-            cargo::core::SourceId::from_url("git+https://github.com/example/crate.git?branch=main")
-                .expect("valid git URL");
+        let sid = cargo::workspace::SourceId::from_url(
+            "git+https://github.com/example/crate.git?branch=main",
+        )
+        .expect("valid git URL");
         sources.insert(sid);
 
         let config = generate_vendor_config(&sources).unwrap();

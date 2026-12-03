@@ -23,7 +23,7 @@ pub(crate) fn generate_lockfile(
     args: &Args,
     paths: &Paths,
     locked: bool,
-) -> anyhow::Result<(cargo::GlobalContext, cargo::core::resolver::Resolve)> {
+) -> anyhow::Result<(cargo::GlobalContext, cargo::resolver::Resolve)> {
     let gctx = make_gctx(
         config,
         args,
@@ -38,7 +38,7 @@ pub(crate) fn generate_lockfile(
     )?;
 
     let manifest_path = paths.manifest_path.clone();
-    let ws = cargo::core::Workspace::new(&manifest_path, &gctx)?;
+    let ws = cargo::workspace::Workspace::new(&manifest_path, &gctx)?;
 
     eprintln!("Resolving workspace...");
     let fixups_dir = config.resolved_fixups_dir(&paths.third_party_dir);
@@ -53,10 +53,10 @@ pub(crate) fn generate_lockfile(
 }
 
 fn resolve_locked_ws_with_original_sources<'gctx>(
-    ws: &cargo::core::Workspace<'gctx>,
+    ws: &cargo::workspace::Workspace<'gctx>,
     gctx: &'gctx cargo::GlobalContext,
     lockfile_path: &Path,
-) -> anyhow::Result<cargo::core::resolver::Resolve> {
+) -> anyhow::Result<cargo::resolver::Resolve> {
     let Some(previous_resolve) = cargo::ops::load_pkg_lockfile(ws)? else {
         bail!(
             "locked vendoring requires {}; run `reindeer vendor` without `--locked` to create it",
@@ -65,12 +65,12 @@ fn resolve_locked_ws_with_original_sources<'gctx>(
     };
     let source_config = cargo::sources::SourceConfigMap::empty(gctx)?;
     let mut registry =
-        cargo::core::registry::PackageRegistry::new_with_source_config(gctx, source_config)?;
+        cargo::workspace::registry::PackageRegistry::new_with_source_config(gctx, source_config)?;
     let resolve = cargo::ops::resolve_with_previous(
         &mut registry,
         ws,
-        &cargo::core::resolver::CliFeatures::new_all(true),
-        cargo::core::resolver::HasDevUnits::Yes,
+        &cargo::resolver::CliFeatures::new_all(true),
+        cargo::resolver::HasDevUnits::Yes,
         Some(&previous_resolve),
         None,
         &[],
@@ -86,10 +86,10 @@ fn resolve_locked_ws_with_original_sources<'gctx>(
 }
 
 pub(crate) fn locked_vendor_materialization_resolve(
-    resolve: cargo::core::resolver::Resolve,
-    previous_resolve: cargo::core::resolver::Resolve,
+    resolve: cargo::resolver::Resolve,
+    previous_resolve: cargo::resolver::Resolve,
     lockfile_path: &Path,
-) -> anyhow::Result<cargo::core::resolver::Resolve> {
+) -> anyhow::Result<cargo::resolver::Resolve> {
     validate_deterministic_vendor_resolve_matches_lockfile(
         &resolve,
         &previous_resolve,
@@ -99,8 +99,8 @@ pub(crate) fn locked_vendor_materialization_resolve(
 }
 
 fn validate_deterministic_vendor_resolve_matches_lockfile(
-    resolve: &cargo::core::resolver::Resolve,
-    previous_resolve: &cargo::core::resolver::Resolve,
+    resolve: &cargo::resolver::Resolve,
+    previous_resolve: &cargo::resolver::Resolve,
     lockfile_path: &Path,
 ) -> anyhow::Result<()> {
     let resolved_packages = resolve.iter().collect::<BTreeSet<_>>();

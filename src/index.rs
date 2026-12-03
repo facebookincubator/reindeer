@@ -16,7 +16,7 @@ use std::thread;
 
 use anyhow::Context as _;
 use anyhow::bail;
-use cargo::core::PackageId;
+use cargo::workspace::PackageId;
 use foldhash::HashMap;
 use foldhash::HashSet;
 use semver::VersionReq;

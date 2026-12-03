@@ -32,18 +32,18 @@ use std::thread;
 use anyhow::Context;
 use anyhow::bail;
 use async_trait::async_trait;
-use cargo::core::Dependency;
-use cargo::core::PackageId;
-use cargo::core::SourceId;
-use cargo::core::SourceKind;
-use cargo::core::Summary;
-use cargo::core::resolver::Resolve as CargoResolve;
+use cargo::resolver::Resolve as CargoResolve;
 use cargo::sources::IndexSummary;
 use cargo::sources::ReplacedSource;
 use cargo::sources::source::MaybePackage;
 use cargo::sources::source::QueryKind;
 use cargo::sources::source::Source as CargoSource;
 use cargo::util::interning::InternedString;
+use cargo::workspace::Dependency;
+use cargo::workspace::PackageId;
+use cargo::workspace::SourceId;
+use cargo::workspace::SourceKind;
+use cargo::workspace::Summary;
 use foldhash::HashMap;
 use foldhash::HashSet;
 use indoc::indoc;
@@ -197,7 +197,7 @@ fn fast_metadata(config: &Config, args: &Args, paths: &Paths) -> anyhow::Result<
     let source_config = cargo::sources::SourceConfigMap::new(&gctx)?;
 
     // Load workspace Cargo.toml.
-    let workspace = cargo::core::Workspace::new(&paths.manifest_path, &gctx)?;
+    let workspace = cargo::workspace::Workspace::new(&paths.manifest_path, &gctx)?;
 
     // Load workspace Cargo.lock.
     let Some(resolve) = cargo::ops::load_pkg_lockfile(&workspace)? else {
@@ -255,7 +255,7 @@ fn fast_metadata(config: &Config, args: &Args, paths: &Paths) -> anyhow::Result<
 
     // Load packages from each source into package registry.
     let mut registry =
-        cargo::core::registry::PackageRegistry::new_with_source_config(&gctx, source_config)?;
+        cargo::workspace::registry::PackageRegistry::new_with_source_config(&gctx, source_config)?;
     for source in source_map {
         registry.add_preloaded(Box::new(source));
     }
@@ -269,8 +269,8 @@ fn fast_metadata(config: &Config, args: &Args, paths: &Paths) -> anyhow::Result<
     let resolve = cargo::ops::resolve_with_previous(
         &mut registry,
         &workspace,
-        &cargo::core::resolver::CliFeatures::new_all(true),
-        cargo::core::resolver::HasDevUnits::Yes,
+        &cargo::resolver::CliFeatures::new_all(true),
+        cargo::resolver::HasDevUnits::Yes,
         Some(&lockfile_resolve),
         keep_previous,
         &specs,
@@ -298,7 +298,7 @@ fn fast_metadata(config: &Config, args: &Args, paths: &Paths) -> anyhow::Result<
         let pkgid = pkg.package_id();
         package_map.insert(pkgid, pkg);
 
-        // Serialize cargo::core::Package and deserialize to our own Manifest struct.
+        // Serialize cargo::workspace::Package and deserialize to our own Manifest struct.
         let serialized = pkg.serialized(gctx.cli_unstable(), workspace.unstable_features());
         let json = serde_json::to_value(serialized).unwrap();
         let manifest = serde_json::from_value(json)
@@ -323,7 +323,7 @@ fn fast_metadata(config: &Config, args: &Args, paths: &Paths) -> anyhow::Result<
     metadata.resolve.nodes.extend(node_map.into_values());
     metadata.resolve.root = workspace
         .current_opt()
-        .map(cargo::core::Package::package_id);
+        .map(cargo::workspace::Package::package_id);
 
     Ok(metadata)
 }
@@ -442,7 +442,9 @@ impl<'gctx> CargoSource for LockfileSource<'gctx> {
         // keeps them locked. Nothing depends on them, so they never need a
         // real manifest.
         for &pkg_id in &self.locked.unused_patches {
-            if dep.matches_id(pkg_id) && !found.contains(&pkg_id) {
+            if dep.matches_id(pkg_id, cargo::util::VersionReqMatchMode::Default)
+                && !found.contains(&pkg_id)
+            {
                 let features = BTreeMap::new();
                 let summary =
                     Summary::new(pkg_id, Vec::new(), &features, None::<InternedString>, None)?;
@@ -469,11 +471,11 @@ impl<'gctx> CargoSource for LockfileSource<'gctx> {
         &self,
         pkg_id: PackageId,
         contents: Vec<u8>,
-    ) -> anyhow::Result<cargo::core::Package> {
+    ) -> anyhow::Result<cargo::workspace::Package> {
         self.inner.finish_download(pkg_id, contents).await
     }
 
-    fn fingerprint(&self, pkg: &cargo::core::Package) -> anyhow::Result<String> {
+    fn fingerprint(&self, pkg: &cargo::workspace::Package) -> anyhow::Result<String> {
         self.inner.fingerprint(pkg)
     }
 
@@ -518,7 +520,7 @@ impl<'gctx> SharedDelegate<'gctx> {
 
 #[async_trait(?Send)]
 impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
-    fn source_id(&self) -> cargo::core::SourceId {
+    fn source_id(&self) -> cargo::workspace::SourceId {
         self.delegate.source.borrow().source_id()
     }
 
@@ -533,7 +535,7 @@ impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
     #[allow(clippy::await_holding_refcell_ref)]
     async fn query(
         &self,
-        dep: &cargo::core::Dependency,
+        dep: &cargo::workspace::Dependency,
         kind: cargo::sources::source::QueryKind,
         f: &mut dyn FnMut(cargo::sources::IndexSummary),
     ) -> anyhow::Result<()> {
@@ -564,7 +566,10 @@ impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
         let by_name = by_name.borrow();
         let by_name = by_name.as_ref().expect("should have been populated above");
         for summary in by_name.get(&dep.package_name()).into_iter().flatten() {
-            if dep.matches_id(summary.package_id()) {
+            if dep.matches_id(
+                summary.package_id(),
+                cargo::util::VersionReqMatchMode::Default,
+            ) {
                 f(summary.clone());
             }
         }
@@ -595,7 +600,7 @@ impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
         &self,
         pkg_id: PackageId,
         contents: Vec<u8>,
-    ) -> anyhow::Result<cargo::core::Package> {
+    ) -> anyhow::Result<cargo::workspace::Package> {
         self.delegate
             .source
             .borrow()
@@ -603,7 +608,7 @@ impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
             .await
     }
 
-    fn fingerprint(&self, pkg: &cargo::core::Package) -> anyhow::Result<String> {
+    fn fingerprint(&self, pkg: &cargo::workspace::Package) -> anyhow::Result<String> {
         self.delegate.source.borrow().fingerprint(pkg)
     }
 
@@ -620,8 +625,8 @@ impl<'gctx> cargo::sources::source::Source for SharedSource<'gctx> {
 fn build_resolve_graph(
     node_map: &mut BTreeMap<PackageId, Node>,
     pkg_id: PackageId,
-    resolve: &cargo::core::resolver::Resolve,
-    package_map: &BTreeMap<PackageId, &cargo::core::Package>,
+    resolve: &cargo::resolver::Resolve,
+    package_map: &BTreeMap<PackageId, &cargo::workspace::Package>,
 ) -> anyhow::Result<()> {
     if node_map.contains_key(&pkg_id) {
         return Ok(());
@@ -667,9 +672,9 @@ fn build_resolve_graph(
                     if included {
                         dep_kinds.push(NodeDepKind {
                             kind: match dep.kind() {
-                                cargo::core::dependency::DepKind::Normal => DepKind::Normal,
-                                cargo::core::dependency::DepKind::Development => DepKind::Dev,
-                                cargo::core::dependency::DepKind::Build => DepKind::Build,
+                                cargo::workspace::dependency::DepKind::Normal => DepKind::Normal,
+                                cargo::workspace::dependency::DepKind::Development => DepKind::Dev,
+                                cargo::workspace::dependency::DepKind::Build => DepKind::Build,
                             },
                             target: dep
                                 .platform()
@@ -693,9 +698,9 @@ fn build_resolve_graph(
                 for (kind, target) in target_set {
                     dep_kinds.push(NodeDepKind {
                         kind: match dep.kind() {
-                            cargo::core::dependency::DepKind::Normal => DepKind::Normal,
-                            cargo::core::dependency::DepKind::Development => DepKind::Dev,
-                            cargo::core::dependency::DepKind::Build => DepKind::Build,
+                            cargo::workspace::dependency::DepKind::Normal => DepKind::Normal,
+                            cargo::workspace::dependency::DepKind::Development => DepKind::Dev,
+                            cargo::workspace::dependency::DepKind::Build => DepKind::Build,
                         },
                         target: dep
                             .platform()
@@ -754,35 +759,35 @@ fn build_resolve_graph(
 
 // From cargo-0.91.0/src/cargo/core/compiler/artifact.rs
 fn match_artifacts_kind_with_targets<'a>(
-    artifact_dep: &'a cargo::core::Dependency,
-    targets: &'a [cargo::core::Target],
+    artifact_dep: &'a cargo::workspace::Dependency,
+    targets: &'a [cargo::workspace::Target],
     parent_package: &str,
 ) -> anyhow::Result<
     HashSet<(
-        &'a cargo::core::dependency::ArtifactKind,
-        &'a cargo::core::Target,
+        &'a cargo::workspace::dependency::ArtifactKind,
+        &'a cargo::workspace::Target,
     )>,
 > {
     let mut out = HashSet::default();
     let artifact_requirements = artifact_dep.artifact().expect("artifact present");
     for artifact_kind in artifact_requirements.kinds() {
-        let mut extend = |kind, filter: &dyn Fn(&&cargo::core::Target) -> bool| {
+        let mut extend = |kind, filter: &dyn Fn(&&cargo::workspace::Target) -> bool| {
             let mut iter = targets.iter().filter(filter).peekable();
             let found = iter.peek().is_some();
             out.extend(iter::repeat(kind).zip(iter));
             found
         };
         let found = match artifact_kind {
-            cargo::core::dependency::ArtifactKind::Cdylib => {
+            cargo::workspace::dependency::ArtifactKind::Cdylib => {
                 extend(artifact_kind, &|t| t.is_cdylib())
             }
-            cargo::core::dependency::ArtifactKind::Staticlib => {
+            cargo::workspace::dependency::ArtifactKind::Staticlib => {
                 extend(artifact_kind, &|t| t.is_staticlib())
             }
-            cargo::core::dependency::ArtifactKind::AllBinaries => {
+            cargo::workspace::dependency::ArtifactKind::AllBinaries => {
                 extend(artifact_kind, &|t| t.is_bin())
             }
-            cargo::core::dependency::ArtifactKind::SelectedBinary(bin_name) => {
+            cargo::workspace::dependency::ArtifactKind::SelectedBinary(bin_name) => {
                 extend(artifact_kind, &|t| {
                     t.is_bin() && t.name() == bin_name.as_str()
                 })
@@ -1484,7 +1489,8 @@ impl<'de> Visitor<'de> for PackageIdFromSpec {
     where
         E: serde::de::Error,
     {
-        let spec = cargo::core::PackageIdSpec::parse(string).map_err(serde::de::Error::custom)?;
+        let spec =
+            cargo::workspace::PackageIdSpec::parse(string).map_err(serde::de::Error::custom)?;
 
         let name = InternedString::new(spec.name());
 
@@ -1495,7 +1501,7 @@ impl<'de> Visitor<'de> for PackageIdFromSpec {
         let mut url = url::Url::parse(string)
             .map_err(|e| E::custom(format!("bad package spec URL {string}: {e}")))?;
         url.set_fragment(None);
-        let source_id = cargo::core::SourceId::from_url(url.as_str())
+        let source_id = cargo::workspace::SourceId::from_url(url.as_str())
             .map_err(|e| E::custom(format!("bad source URL for pkgid {spec}: {e}")))?;
 
         Ok(PackageId::new(name, version, source_id))

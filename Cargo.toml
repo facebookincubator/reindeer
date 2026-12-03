@@ -11,7 +11,7 @@ license = "MIT"
 [dependencies]
 anyhow = "1.0.104"
 async-trait = "0.1.92"
-cargo = "0.99.0"
+cargo = "0.101.0"
 cargo-util-terminal = "0.1.2"
 cargo_toml = "1.0.1"
 clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
