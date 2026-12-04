@@ -55,7 +55,7 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 
 [target.'cfg(unix)'.dependencies]
-rlimit = "0.11"
+rlimit = "0.12.0"
 
 [patch.crates-io]
 rustls-native-certs = { git = "https://github.com/rustls/rustls-native-certs", rev = "9734b4cc0bfa88224e0fc49867abafa1c56fa28d" }
