@@ -48,7 +48,7 @@ termcolor = "1.0"
 toml = { version = "1.2.1", features = ["preserve_order"] }
 unicode-ident = "1.0.27"
 url = "2.5.8"
-walkdir = "2.3"
+walkdir = "3.1.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
