@@ -9,12 +9,12 @@ repository = "https://github.com/facebookincubator/reindeer"
 license = "MIT"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-trait = "0.1.92"
 cargo = "0.101.0"
 cargo-util-terminal = "0.1.2"
 cargo_toml = "1.0.1"
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 dunce = "1.0.5"
 dyn-clone = "1.0.20"
 env_logger = { version = "0.11.11", features = ["color"] }
