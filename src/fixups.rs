@@ -1361,6 +1361,11 @@ impl<'meta> Fixups<'meta> {
                                 collision_info.target_version(package),
                             )
                         }
+                    } else if index.is_root_package(package) && dep_kind.artifact.is_none() {
+                        // The root package's library takes the package's public name. An
+                        // artifact dependency names a binary or staticlib rule, which keeps the
+                        // versioned name.
+                        format!(":{}", index.public_rule_name(package))
                     } else {
                         format!(":{}", collision_info.target_display(package),)
                     }),

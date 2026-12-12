@@ -1246,11 +1246,16 @@ fn generate_target_rules<'a>(
     // Standalone binary - binary for a package always takes the package's library as a dependency
     // if there is one
     if let Some(true) = pkg.dependency_target().map(ManifestTarget::kind_lib) {
-        bin_base.deps.insert(RuleRef::new(if config.buck.split {
+        let own_lib = if config.buck.split {
             format!(":{}", tgt_ver)
+        } else if index.is_root_package(pkg) {
+            // The root package's library takes the package's public name (see `rust_library`
+            // below).
+            format!(":{}", index.public_rule_name(pkg))
         } else {
             format!(":{}", tgt_disp)
-        }));
+        };
+        bin_base.deps.insert(RuleRef::new(own_lib));
     }
 
     // Generate rules appropriate to each kind of crate we want to support
