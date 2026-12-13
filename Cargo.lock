@@ -424,7 +424,7 @@ dependencies = [
  "unicode-ident",
  "unicode-width",
  "url",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "windows-sys 0.61.2",
  "winnow",
 ]
@@ -505,7 +505,7 @@ dependencies = [
  "shell-escape",
  "tempfile",
  "tracing",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "windows-sys 0.61.2",
 ]
 
@@ -1706,7 +1706,7 @@ dependencies = [
  "parking_lot",
  "prodash",
  "thiserror",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "zlib-rs",
 ]
 
@@ -2673,7 +2673,7 @@ dependencies = [
  "memchr",
  "regex-automata",
  "same-file",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "winapi-util",
 ]
 
@@ -2824,7 +2824,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -5125,9 +5125,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "walkdir"
-version = "2.5.0"
+version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
