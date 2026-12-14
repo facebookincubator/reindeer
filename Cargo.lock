@@ -81,9 +81,9 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "anstyle-hyperlink"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a14cad0fa1d1fb02de486a95ea7fd8dd28567b82f65b4ca34bffa7da81823e4"
+checksum = "da21405508ea80676759ddbea4f590de5533b32cfe919ef90f3cdc0448a7b63e"
 dependencies = [
  "libc",
  "percent-encoding",
