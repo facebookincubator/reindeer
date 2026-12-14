@@ -26,7 +26,7 @@ globset = { version = "0.4.22", features = ["serde1"] }
 hex = { version = "0.4.3", features = ["alloc"] }
 ignore = "0.4.34"
 indoc = "2.0.8"
-itertools = "0.15.0"
+itertools = "0.16.0"
 log = { version = "0.4.35", features = ["kv_unstable", "kv_unstable_std"] }
 measure_time = "0.9"
 monostate = "1.0.3"
