@@ -39,7 +39,7 @@ serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_starlark = "0.1.19"
 serde_with = { version = "3.25.0", features = ["base64", "hex", "json"] }
-sha2 = "0.11.0"
+sha2 = "0.11.3"
 spdx = "0.13.8"
 strum = { version = "0.28.0", features = ["derive"] }
 syn = { version = "3.0.10", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
