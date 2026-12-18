@@ -814,6 +814,7 @@ fn buckify_cxx_library_fixup_include_paths(config: &Config, paths: &Paths) -> St
             filegroup(
                 name = "include",
                 srcs = glob(["**"], exclude = ["{buck}"]),
+                has_content_based_path = True,
                 visibility = ["{visibility}"],
             )
         "#,
