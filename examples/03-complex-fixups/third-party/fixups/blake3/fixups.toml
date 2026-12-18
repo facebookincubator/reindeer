@@ -34,8 +34,8 @@ srcs = [
 compiler_flags = ["-mavx512f", "-mavx512vl"]
 headers = ["c/*.h"]
 compatible_with = [
-  "prelude//os/constraints:linux",
-  "prelude//os/constraints:macos",
+  "prelude//os/constraints:os[linux]",
+  "prelude//os/constraints:os[macos]",
 ]
 
 [['cfg(all(target_arch = "x86_64", target_os = "windows", target_env = "gnu"))'.cxx_library]]
@@ -53,7 +53,7 @@ srcs = [
 # https://github.com/BLAKE3-team/BLAKE3/issues/79.
 compiler_flags = ["-mavx512f", "-mavx512vl"]
 headers = ["c/*.h"]
-compatible_with = ["prelude//os/constraints:windows"]
+compatible_with = ["prelude//os/constraints:os[windows]"]
 
 [['cfg(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc"))'.cxx_library]]
 name = "simd_x86_windows_msvc"
@@ -67,7 +67,7 @@ srcs = [
   "c/blake3_avx512_x86-64_windows_msvc.asm",
 ]
 headers = ["c/*.h"]
-compatible_with = ["prelude//os/constraints:windows"]
+compatible_with = ["prelude//os/constraints:os[windows]"]
 
 ## ARM and AArch64 fixups
 
