@@ -4261,9 +4261,9 @@ dependencies = [
 
 [[package]]
 name = "serde_starlark"
-version = "0.1.19"
+version = "0.1.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73193c7bfc91575d7df89b2a0d8f3522c6c39efbad6b991aaa1ed5377bf209cf"
+checksum = "aafbcae696faabfa92163239f681b6e37d480845609ec9674b7210ff3db0b5ce"
 dependencies = [
  "serde",
  "serde_core",
