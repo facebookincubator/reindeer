@@ -523,11 +523,21 @@ pub fn find_repository_root(manifest_dir: &Path) -> anyhow::Result<&Path> {
 /// thread's result.
 #[derive(Default)]
 struct SrcfilesCache {
-    memo: Mutex<HashMap<(PathBuf, PathBuf), Arc<OnceLock<Vec<PathBuf>>>>>,
+    memo: Mutex<HashMap<(PathBuf, PathBuf), Arc<OnceLock<PreciseSrcs>>>>,
+}
+
+/// What the precise scan found, and whether it saw the whole crate. A scan
+/// can miss part of a crate -- a module behind a custom macro, an include
+/// of a file the tree does not hold, syntax syn cannot parse -- while still
+/// naming every file it did reach, included data files among them.
+#[derive(Clone, Default)]
+struct PreciseSrcs {
+    files: Vec<PathBuf>,
+    complete: bool,
 }
 
 impl SrcfilesCache {
-    fn get(&self, manifest_dir: &Path, crate_root: &Path) -> Vec<PathBuf> {
+    fn get(&self, manifest_dir: &Path, crate_root: &Path) -> PreciseSrcs {
         let cell = Arc::clone(
             self.memo
                 .lock()
@@ -540,20 +550,27 @@ impl SrcfilesCache {
     }
 }
 
-fn srcfiles(manifest_dir: &Path, crate_root: &Path) -> Vec<PathBuf> {
+fn srcfiles(manifest_dir: &Path, crate_root: &Path) -> PreciseSrcs {
     let sources = crate_srcfiles(manifest_dir, crate_root);
-    if sources.errors.is_empty() {
-        let srcs = sources
-            .files
-            .into_iter()
-            .map(|src| normalize_path(&relative_path(manifest_dir, &src)))
-            .collect::<Vec<_>>();
-        log::debug!("crate_srcfiles returned {:#?}", srcs);
-        srcs
-    } else {
-        log::debug!("crate_srcfiles failed: {:?}", sources.errors);
-        vec![]
+    let complete = !sources.errors.iter().any(|err| err.misses_sources());
+    if !sources.errors.is_empty() {
+        // The caller adds the Rust glob to cover what the scan missed, so
+        // this is not fatal. It is worth seeing, though: a crate in this
+        // state also gets its test modules staged, and a new error often
+        // means a file moved out from under an include.
+        log::warn!(
+            "precise srcs for {} hit errors (complete: {complete}): {:?}",
+            crate_root.display(),
+            sources.errors,
+        );
     }
+    let files = sources
+        .files
+        .into_iter()
+        .map(|src| normalize_path(&relative_path(manifest_dir, &src)))
+        .collect::<Vec<_>>();
+    log::debug!("crate_srcfiles returned {:#?}", files);
+    PreciseSrcs { files, complete }
 }
 
 /// Fill `cache` in the background with the srcs of every vendored crate's
@@ -962,6 +979,7 @@ fn generate_target_rules<'a>(
         // a list of filename, or a list of globs.
         let mut srcs = Vec::new();
 
+        let mut precise_complete = false;
         // If we're configured to get precise sources and we're using 2018+ edition
         // source, then parse the crate to see what files are actually used.
         if fixups.precise_srcs() && edition >= Edition::Rust2018 {
@@ -971,7 +989,9 @@ fn generate_target_rules<'a>(
                 tgt.name,
                 tgt.src_path.display()
             ));
-            srcs = context.srcfiles.get(manifest_dir, &tgt.src_path);
+            let precise = context.srcfiles.get(manifest_dir, &tgt.src_path);
+            precise_complete = precise.complete && !precise.files.is_empty();
+            srcs = precise.files;
             buckify_diagnostic(format_args!(
                 "srcfiles finish package={pkg} target={} files={}",
                 tgt.name,
@@ -979,8 +999,11 @@ fn generate_target_rules<'a>(
             ));
         }
 
-        if srcs.is_empty() {
-            // If that didn't work out, get srcs the globby way
+        if !precise_complete {
+            // Precise srcs are off, or the scan missed part of the crate.
+            // The glob covers the Rust files either way, and whatever the
+            // scan did find stays, so an incomplete scan cannot drop an
+            // included data file the way discarding it used to.
             let dir_containing_src = tgt.src_path.parent().unwrap();
             let pattern = relative_path(manifest_dir, dir_containing_src).join("**/*.rs");
             let glob = Globs::new(GlobSetKind::from_iter([pattern]).unwrap(), NO_EXCLUDE);
@@ -2161,6 +2184,7 @@ mod test {
 
     use super::cleanup_stale_split_vendor_buck_files;
     use super::short_name_for_git_repo;
+    use super::srcfiles;
     use super::vendor_crate_visibility;
     use crate::Paths;
     use crate::buck::BuckPath;
@@ -2314,5 +2338,41 @@ mod test {
             .unwrap(),
             "gilrs-fd67ff40701c7a3c",
         );
+    }
+    #[test]
+    fn incomplete_precise_srcs_keep_the_files_the_scan_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        // One include names a file the tree does not hold, as a test-only
+        // fixture behind a disabled feature does in a mirrored tree. The
+        // production include beside it must survive.
+        fs::write(
+            src.join("lib.rs"),
+            "pub const A: &str = include_str!(\"a.txt\");\n\
+             #[cfg(feature = \"fixtures\")]\n\
+             pub const B: &str = include_str!(\"missing.txt\");\n",
+        )
+        .unwrap();
+        fs::write(src.join("a.txt"), "").unwrap();
+
+        let precise = srcfiles(dir.path(), &src.join("lib.rs"));
+
+        assert!(precise.complete);
+        assert_eq!(
+            precise.files.into_iter().collect::<BTreeSet<_>>(),
+            [PathBuf::from("src/a.txt"), PathBuf::from("src/lib.rs")].into(),
+        );
+
+        // A module the scan cannot resolve is different: Rust files exist
+        // that it did not reach, so the caller adds the glob.
+        fs::write(
+            src.join("lib.rs"),
+            "mod missing;\npub const A: &str = include_str!(\"a.txt\");\n",
+        )
+        .unwrap();
+        let precise = srcfiles(dir.path(), &src.join("lib.rs"));
+        assert!(!precise.complete);
+        assert!(precise.files.contains(&PathBuf::from("src/a.txt")));
     }
 }

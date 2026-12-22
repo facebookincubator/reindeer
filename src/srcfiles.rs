@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 use foldhash::HashSet;
 use proc_macro2::TokenStream;
+use proc_macro2::TokenTree;
 use syn::Token;
 use syn::ext::IdentExt as _;
 use syn::visit;
@@ -68,6 +69,14 @@ pub enum ErrorKind {
 }
 
 impl Error {
+    /// Whether this error means the scan missed source files that exist.
+    /// A missing include does not: the tree does not hold that file, so no
+    /// glob can supply it, and treating it as incomplete would stage a
+    /// crate's whole test tree over one absent fixture.
+    pub fn misses_sources(&self) -> bool {
+        !matches!(self.kind, ErrorKind::IncludeNotFound { .. })
+    }
+
     fn new(path: impl Into<PathBuf>, kind: ErrorKind) -> Self {
         Error {
             path: path.into(),
@@ -167,12 +176,12 @@ impl SourceFinder<'_> {
         let source_path = match path {
             IncludePath::RelativeToCurrent(path) => {
                 let mut p = parent_dir(self.current).to_owned();
-                normalized_extend_path(&mut p, path.value());
+                normalized_extend_path(&mut p, path);
                 p
             }
             IncludePath::RelativeToManifestDir(path) => {
                 let mut p = self.manifest_dir.to_owned();
-                normalized_extend_path(&mut p, path.value().trim_start_matches('/'));
+                normalized_extend_path(&mut p, path.trim_start_matches('/'));
                 p
             }
         };
@@ -281,6 +290,56 @@ impl SourceFinder<'_> {
         }
     }
 
+    /// Collect includes nested in a macro syn does not parse, such as
+    /// `vec![include_str!("a.txt")]` or an `assert_eq!` around one. The
+    /// tokens still name the file literally, so no expansion is needed.
+    fn visit_macro_tokens(&mut self, tokens: TokenStream) {
+        let tokens = tokens.into_iter().collect::<Vec<_>>();
+        for (i, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => self.visit_macro_tokens(group.stream()),
+                TokenTree::Ident(ident)
+                    if matches!(
+                        ident.to_string().as_str(),
+                        "include_str" | "include_bytes" | "include"
+                    ) =>
+                {
+                    let Some(TokenTree::Punct(punct)) = tokens.get(i + 1) else {
+                        continue;
+                    };
+                    if punct.as_char() != '!' {
+                        continue;
+                    }
+                    let Some(TokenTree::Group(group)) = tokens.get(i + 2) else {
+                        continue;
+                    };
+                    if let Ok(path) = syn::parse2::<IncludePath>(group.stream()) {
+                        // A missing file here does not make the scan
+                        // incomplete: the macro may never expand this
+                        // branch, and test fixtures behind a disabled
+                        // feature often name files a mirrored tree leaves
+                        // out, including in Rust an include! pulls in.
+                        // Only that kind goes quiet. A module syn cannot
+                        // parse or resolve under the included file means
+                        // Rust files exist that the scan did not reach, so
+                        // those errors stay and the caller adds the glob.
+                        let errors = self.sources.errors.len();
+                        let result = self.collect_relative_path(&path, ident == "include");
+                        let mut added = self.sources.errors.split_off(errors);
+                        added.retain(|err| err.misses_sources());
+                        self.sources.errors.extend(added);
+                        if let Err(err) = result
+                            && !matches!(err, ErrorKind::IncludeNotFound { .. })
+                        {
+                            self.push_error(err);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn parse_debugger_visualizer(&mut self, attrs: &[syn::Attribute]) {
         // Look for #![debugger_visualizer(natvis_file = "...")].
         // https://doc.rust-lang.org/1.91.0/reference/attributes/debugger.html#the-debugger_visualizer-attribute
@@ -293,7 +352,7 @@ impl SourceFinder<'_> {
                         || nested.path.is_ident("gdb_script_file")
                     {
                         let lit: syn::LitStr = nested.value()?.parse()?;
-                        let include_path = IncludePath::RelativeToCurrent(lit);
+                        let include_path = IncludePath::RelativeToCurrent(lit.value());
                         if let Err(err) = self.collect_relative_path(&include_path, false) {
                             self.push_error(err);
                         }
@@ -616,7 +675,7 @@ impl<'ast> Visit<'ast> for SourceFinder<'_> {
                     });
                 }
             },
-            _ => {}
+            _ => self.visit_macro_tokens(node.tokens.clone()),
         };
     }
 
@@ -643,8 +702,8 @@ impl<'ast> Visit<'ast> for SourceFinder<'_> {
 }
 
 enum IncludePath {
-    RelativeToCurrent(syn::LitStr),
-    RelativeToManifestDir(syn::LitStr),
+    RelativeToCurrent(String),
+    RelativeToManifestDir(String),
 }
 
 impl syn::parse::Parse for IncludePath {
@@ -652,9 +711,13 @@ impl syn::parse::Parse for IncludePath {
         if input.peek(syn::LitStr) {
             let relative_path: syn::LitStr = input.parse()?;
             let _: Option<Token![,]> = input.parse()?;
-            Ok(IncludePath::RelativeToCurrent(relative_path))
+            Ok(IncludePath::RelativeToCurrent(relative_path.value()))
         } else if input.peek(kw::concat) {
-            // `concat!(env!("CARGO_MANIFEST_DIR"), "/...")`
+            // `concat!(env!("CARGO_MANIFEST_DIR"), "/...")`. A path split
+            // into literal fragments stays unsupported on purpose: in a
+            // mirrored tree those are source guards behind test-only
+            // features, and staging what they name rebuilds a crate
+            // whenever another crate's tests change.
             let _: kw::concat = input.parse()?;
             let _: Token![!] = input.parse()?;
             let concat;
@@ -681,7 +744,7 @@ impl syn::parse::Parse for IncludePath {
             }
             let _: Option<Token![,]> = concat.parse()?;
             let _: Option<Token![,]> = input.parse()?;
-            Ok(IncludePath::RelativeToManifestDir(relative_path))
+            Ok(IncludePath::RelativeToManifestDir(relative_path.value()))
         } else {
             Err(input.error("unsupported include path expression"))
         }
@@ -1051,5 +1114,66 @@ mod tests {
                 "src/windows.rs",
             ],
         );
+    }
+    #[test]
+    fn test_include_nested_in_macro() {
+        let dir = cargo_manifest_dir! {
+            "src/lib.rs" => {
+                pub fn f() {
+                    let _ = vec![include_str!("a.txt"), include_str!("b.txt")];
+                    assert_eq!(include_bytes!("c.bin"), b"");
+                    custom_macro! { x = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/d.txt")) }
+                    let _ = include_str!(concat!(env!("OUT_DIR"), "/generated.txt"));
+                }
+            }
+            "src/a.txt" => {}
+            "src/b.txt" => {}
+            "src/c.bin" => {}
+            "src/d.txt" => {}
+        };
+
+        assert_srcfiles(
+            dir.path(),
+            &[
+                "src/a.txt",
+                "src/b.txt",
+                "src/c.bin",
+                "src/d.txt",
+                "src/lib.rs",
+            ],
+        );
+    }
+
+    #[test]
+    fn test_nested_include_keeps_errors_that_miss_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        // The included file reaches a module syn cannot parse, and that
+        // module declares another one. Nothing reaches b.rs, so the scan
+        // has to stay incomplete rather than quiet like a missing fixture.
+        fs::write(src.join("lib.rs"), "my_macro! { include!(\"gen.rs\") }\n").unwrap();
+        fs::write(src.join("gen.rs"), "mod a;\n").unwrap();
+        fs::write(src.join("a.rs"), "mod b; fn broken( {\n").unwrap();
+        fs::write(src.join("b.rs"), "").unwrap();
+
+        let res = crate_srcfiles(dir.path(), &src.join("lib.rs"));
+
+        assert!(
+            res.errors.iter().any(|err| err.misses_sources()),
+            "a parser error under a nested include must mark the scan incomplete: {:?}",
+            res.errors,
+        );
+        assert!(res.files.contains(&src.join("gen.rs")));
+        assert!(res.files.contains(&src.join("a.rs")));
+
+        // A missing file in the same position stays quiet.
+        fs::write(
+            src.join("lib.rs"),
+            "my_macro! { include!(\"missing.rs\") }\n",
+        )
+        .unwrap();
+        let res = crate_srcfiles(dir.path(), &src.join("lib.rs"));
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
     }
 }
