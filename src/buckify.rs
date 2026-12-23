@@ -554,11 +554,14 @@ fn srcfiles(manifest_dir: &Path, crate_root: &Path) -> PreciseSrcs {
     let sources = crate_srcfiles(manifest_dir, crate_root);
     let complete = !sources.errors.iter().any(|err| err.misses_sources());
     if !sources.errors.is_empty() {
-        // The caller adds the Rust glob to cover what the scan missed, so
-        // this is not fatal. It is worth seeing, though: a crate in this
-        // state also gets its test modules staged, and a new error often
-        // means a file moved out from under an include.
-        log::warn!(
+        // Keep this at debug. Incomplete scans are the steady state for
+        // dozens of vendored crates -- generated modules that don't exist
+        // until build time, cfg_if! trees syn can't parse, fixtures the
+        // crate didn't ship -- and the caller adds the Rust glob for
+        // exactly those crates, so the person running buckify has nothing
+        // to do about any of them. Warning here dumped pages of Debug
+        // output on every run.
+        log::debug!(
             "precise srcs for {} hit errors (complete: {complete}): {:?}",
             crate_root.display(),
             sources.errors,
