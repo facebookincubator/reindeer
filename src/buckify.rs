@@ -1883,7 +1883,7 @@ pub(crate) fn buckify(
 
     let fixups = &context.fixups.lock();
 
-    // Report conditional fixups that are configured to be an error
+    // Report fixups that are configured to be an error
     let errors: Vec<String> = fixups
         .iter()
         .flat_map(|(name, fixup)| {
