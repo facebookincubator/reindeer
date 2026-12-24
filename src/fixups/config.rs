@@ -12,6 +12,8 @@ use std::fs;
 use std::iter;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
@@ -89,6 +91,24 @@ impl FixupConfigFile {
             .with_context(|| format!("Failed to parse {}", fixup_path.display()));
         }
 
+        for fixup in &fixup_config.platform_fixup {
+            if let Some(assert_version) = &fixup.assert_version
+                && fixup
+                    .platform
+                    .eval_only_version(&assert_version.get_ref().0)
+                    == Some(false)
+            {
+                let line = fixup_config.toml[..assert_version.span().start]
+                    .split('\n')
+                    .count();
+                return Err(anyhow::anyhow!(
+                    "line {line}: `assert_version = \"{}\"` does not match the cfg of its conditional fixup",
+                    assert_version.get_ref().0,
+                ))
+                .with_context(|| format!("Failed to parse {}", fixup_path.display()));
+            }
+        }
+
         for fixup in iter::once(&fixup_config.base).chain(&fixup_config.platform_fixup) {
             if fixup.platform.uses_cfg_other_than_version() && !fixup.resolver.is_empty() {
                 return Err(anyhow::Error::msg(
@@ -110,6 +130,7 @@ impl FixupConfigFile {
                     // serde(skip)
                     platform: _,
                     used: _,
+                    assert_version_violations: _,
                     // Fields that NOT allowed to be platform-specific:
                     visibility: None,
                     omit_targets: None,
@@ -123,6 +144,7 @@ impl FixupConfigFile {
                     // Fields that are allowed to be platform-specific:
                     maybe_inapplicable: _,
                     error: _,
+                    assert_version: _,
                     extra_srcs: _,
                     omit_srcs: _,
                     rustc_flags: _,
@@ -179,17 +201,37 @@ impl FixupConfigFile {
     }
 
     /// Line number and message of every `error` fixup that applied to some
-    /// version of the crate.
-    pub fn applied_errors(&self) -> impl Iterator<Item = (usize, &str)> {
+    /// version of the crate, and of every `assert_version` violated by a
+    /// version of the crate that the fixup applied to.
+    pub fn applied_errors(&self) -> impl Iterator<Item = (usize, String)> {
+        let line = |offset: usize| self.toml[..offset].split('\n').count();
         iter::once(&self.base)
             .chain(&self.platform_fixup)
-            .filter_map(|fixup| {
-                let error = fixup.error.as_ref()?;
-                if !fixup.used.load(Ordering::Relaxed) {
-                    return None;
-                }
-                let line = self.toml[..error.span().start].split('\n').count();
-                Some((line, error.get_ref().as_str()))
+            .flat_map(move |fixup| {
+                let error = fixup
+                    .error
+                    .as_ref()
+                    .filter(|_| fixup.used.load(Ordering::Relaxed))
+                    .map(|error| (line(error.span().start), error.get_ref().clone()));
+                let violations: Vec<_> = match &fixup.assert_version {
+                    Some(assert_version) => fixup
+                        .assert_version_violations
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .iter()
+                        .map(|version| {
+                            (
+                                line(assert_version.span().start),
+                                format!(
+                                    "fixup applies to version {version}, which is not assert_version {}",
+                                    assert_version.get_ref().0,
+                                ),
+                            )
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+                error.into_iter().chain(violations)
             })
     }
 
@@ -289,6 +331,39 @@ pub(crate) struct ResolverFixups {
     pub(crate) dependencies: BTreeMap<String, ResolverDependencyFixup>,
 }
 
+impl FixupConfig {
+    pub(crate) fn mark_used(&self, version: &Version) {
+        self.used.store(true, Ordering::Relaxed);
+        if let Some(assert_version) = &self.assert_version
+            && assert_version.get_ref().0 != *version
+        {
+            self.assert_version_violations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(version.clone());
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AssertVersion(Version);
+
+impl<'de> Deserialize<'de> for AssertVersion {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let string = String::deserialize(deserializer)?;
+        if let Some(version) = string.strip_prefix('=') {
+            return Err(D::Error::custom(format!(
+                "`assert_version` takes an exact version, not a version requirement; write \"{}\"",
+                version.trim_start(),
+            )));
+        }
+        string.parse().map(AssertVersion).map_err(D::Error::custom)
+    }
+}
+
 impl ResolverFixups {
     fn is_empty(&self) -> bool {
         self.dependencies.is_empty()
@@ -311,6 +386,10 @@ pub struct FixupConfig {
     /// Whether there exists any crate version that this fixup has been applied to.
     #[serde(skip)]
     pub used: AtomicBool,
+    /// Crate versions that this fixup has been applied to which differ from
+    /// `assert_version`.
+    #[serde(skip)]
+    assert_version_violations: Mutex<BTreeSet<Version>>,
 
     /// Limit an exposed crate's `alias`'s `visibility` to this.
     /// This only has an effect for top-level crates. Exposed crates
@@ -357,6 +436,10 @@ pub struct FixupConfig {
     /// Fail buckification if this fixup applies to any version of the crate
     /// on any platform.
     pub error: Option<Spanned<String>>,
+
+    /// Fail buckification if this fixup applies to any version of the crate
+    /// other than this exact one.
+    pub assert_version: Option<Spanned<AssertVersion>>,
 
     /// Extra src globs, rooted in manifest dir for package
     #[serde(default)]
@@ -807,7 +890,7 @@ error = "Not applied"
         let errors: Vec<_> = config.applied_errors().collect();
         assert_eq!(
             errors,
-            [(3, "Old bindgen is incompatible with LLVM 16+")],
+            [(3, "Old bindgen is incompatible with LLVM 16+".to_owned())],
             "only the error fixup that was applied is reported, at the line of its `error` key",
         );
     }
@@ -830,6 +913,125 @@ error = "Not applied"
 
         config.base.used.store(true, Ordering::Relaxed);
         let errors: Vec<_> = config.applied_errors().collect();
-        assert_eq!(errors, [(2, "Do not add this crate")]);
+        assert_eq!(errors, [(2, "Do not add this crate".to_owned())]);
+    }
+
+    #[test]
+    fn test_assert_version() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "43")']
+maybe_inapplicable = true
+assert_version = "43.0.2"
+"#,
+        )
+        .unwrap();
+
+        let config = FixupConfigFile::load(tempdir.path().to_owned()).unwrap();
+        let fixup = &config.platform_fixup[0];
+
+        fixup.mark_used(&Version::new(43, 0, 2));
+        assert_eq!(
+            config.applied_errors().count(),
+            0,
+            "no error when the fixup applies only to the asserted version",
+        );
+
+        fixup.mark_used(&Version::new(43, 0, 3));
+        let errors: Vec<_> = config.applied_errors().collect();
+        assert_eq!(
+            errors,
+            [(
+                4,
+                "fixup applies to version 43.0.3, which is not assert_version 43.0.2".to_owned(),
+            )],
+            "error at the line of `assert_version` for the version that differs from it",
+        );
+    }
+
+    #[test]
+    fn test_unconditional_assert_version() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            "assert_version = \"1.2.3\"\n",
+        )
+        .unwrap();
+
+        let config = FixupConfigFile::load(tempdir.path().to_owned()).unwrap();
+        config.base.mark_used(&Version::new(1, 2, 3));
+        assert_eq!(config.applied_errors().count(), 0);
+
+        config.base.mark_used(&Version::new(1, 2, 4));
+        let errors: Vec<_> = config.applied_errors().collect();
+        assert_eq!(
+            errors,
+            [(
+                1,
+                "fixup applies to version 1.2.4, which is not assert_version 1.2.3".to_owned(),
+            )],
+        );
+    }
+
+    #[test]
+    fn test_assert_version_outside_cfg_is_rejected() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "43")']
+assert_version = "44.0.2"
+"#,
+        )
+        .unwrap();
+
+        let err = FixupConfigFile::load(tempdir.path().to_owned()).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains(
+                "line 3: `assert_version = \"44.0.2\"` does not match the cfg of its conditional fixup",
+            ),
+            "unexpected error: {err:#}",
+        );
+    }
+
+    #[test]
+    fn test_assert_version_with_platform_cfg() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(all(version = "43", target_os = "linux"))']
+assert_version = "43.0.2"
+"#,
+        )
+        .unwrap();
+
+        FixupConfigFile::load(tempdir.path().to_owned())
+            .expect("platform-specific cfg is not checked against assert_version at load");
+    }
+
+    #[test]
+    fn test_assert_version_requirement_is_rejected() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "43")']
+assert_version = "=43.0.2"
+"#,
+        )
+        .unwrap();
+
+        let err = FixupConfigFile::load(tempdir.path().to_owned()).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains(
+                "`assert_version` takes an exact version, not a version requirement; write \"43.0.2\"",
+            ),
+            "unexpected error: {err:#}",
+        );
     }
 }

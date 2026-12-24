@@ -163,7 +163,7 @@ impl<'meta> Fixups<'meta> {
     fn configs(&self, platform_name: &PlatformName) -> Vec<&FixupConfig> {
         let mut configs = Vec::with_capacity(1 + self.fixup_config.platform_fixup.len());
 
-        self.fixup_config.base.used.store(true, Ordering::Relaxed);
+        self.fixup_config.base.mark_used(&self.package.version);
         configs.push(&self.fixup_config.base);
 
         for fixup in &self.fixup_config.platform_fixup {
@@ -172,7 +172,7 @@ impl<'meta> Fixups<'meta> {
                 Some(&self.package.version),
                 &HashMap::default(),
             ) {
-                fixup.used.store(true, Ordering::Relaxed);
+                fixup.mark_used(&self.package.version);
                 configs.push(fixup);
             }
         }
@@ -183,12 +183,12 @@ impl<'meta> Fixups<'meta> {
     fn platform_independent_configs(&self) -> Vec<&FixupConfig> {
         let mut configs = Vec::with_capacity(1 + self.fixup_config.platform_fixup.len());
 
-        self.fixup_config.base.used.store(true, Ordering::Relaxed);
+        self.fixup_config.base.mark_used(&self.package.version);
         configs.push(&self.fixup_config.base);
 
         for fixup in &self.fixup_config.platform_fixup {
             if let Some(true) = fixup.platform.eval_only_version(&self.package.version) {
-                fixup.used.store(true, Ordering::Relaxed);
+                fixup.mark_used(&self.package.version);
                 configs.push(fixup);
             }
         }
