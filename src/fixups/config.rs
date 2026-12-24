@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::iter;
+use std::ops::Range;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -131,6 +132,8 @@ impl FixupConfigFile {
                     platform: _,
                     used: _,
                     assert_version_violations: _,
+                    evaluated: _,
+                    platform_span: _,
                     // Fields that NOT allowed to be platform-specific:
                     visibility: None,
                     omit_targets: None,
@@ -239,8 +242,27 @@ impl FixupConfigFile {
         &self,
         pkg: &str,
         public_versions: &HashSet<&Version>,
+        locked_versions: &HashSet<&Version>,
         unused: &mut UnusedFixups,
     ) {
+        for fixup in &self.platform_fixup {
+            if fixup.evaluated.load(Ordering::Relaxed)
+                && !fixup.used.load(Ordering::Relaxed)
+                && !fixup.maybe_inapplicable
+                && fixup.error.is_none()
+                && !fixup.resolver_applies_to_any(locked_versions)
+            {
+                let span = &fixup.platform_span;
+                unused.conditionals.insert(
+                    (pkg.to_owned(), span.start),
+                    (
+                        self.toml[..span.start].split('\n').count(),
+                        self.toml[span.clone()].to_owned(),
+                    ),
+                );
+            }
+        }
+
         for fixup in iter::once(&self.base).chain(&self.platform_fixup) {
             if let Some(span) = &fixup.buildscript.span {
                 if fixup.used.load(Ordering::Relaxed)
@@ -332,6 +354,17 @@ pub(crate) struct ResolverFixups {
 }
 
 impl FixupConfig {
+    /// Whether this fixup has resolver fixups that the resolver would have
+    /// applied to one of the given versions. The package might never be
+    /// buckified in those versions, for example a build dependency of a package
+    /// with `buildscript.run = false`, so `used` does not reflect this.
+    fn resolver_applies_to_any(&self, versions: &HashSet<&Version>) -> bool {
+        !self.resolver.is_empty()
+            && versions
+                .iter()
+                .any(|&version| self.platform.eval_only_version(version) == Some(true))
+    }
+
     pub(crate) fn mark_used(&self, version: &Version) {
         self.used.store(true, Ordering::Relaxed);
         if let Some(assert_version) = &self.assert_version
@@ -390,6 +423,12 @@ pub struct FixupConfig {
     /// `assert_version`.
     #[serde(skip)]
     assert_version_violations: Mutex<BTreeSet<Version>>,
+    /// Whether `platform` has been evaluated against any crate version.
+    #[serde(skip)]
+    pub evaluated: AtomicBool,
+    /// Location of the `cfg(...)` key in the fixups.toml source text.
+    #[serde(skip)]
+    pub platform_span: Range<usize>,
 
     /// Limit an exposed crate's `alias`'s `visibility` to this.
     /// This only has an effect for top-level crates. Exposed crates
@@ -706,13 +745,16 @@ impl<'de> Visitor<'de> for FixupConfigFileVisitor {
             where
                 K: DeserializeSeed<'de>,
             {
-                while let Some(field) = self.map.next_key::<String>()? {
-                    if field.starts_with("cfg(") {
+                while let Some(field) = self.map.next_key::<Spanned<String>>()? {
+                    if field.get_ref().starts_with("cfg(") {
                         self.platform_fixup.push(FixupConfig {
-                            platform: PlatformExpr::parse(&field).map_err(M::Error::custom)?,
+                            platform: PlatformExpr::parse(field.get_ref())
+                                .map_err(M::Error::custom)?,
+                            platform_span: field.span(),
                             ..self.map.next_value()?
                         });
                     } else {
+                        let field = field.into_inner();
                         return seed.deserialize(StringDeserializer::new(field)).map(Some);
                     }
                 }
@@ -783,10 +825,12 @@ mod tests {
     use std::fs;
     use std::sync::atomic::Ordering;
 
+    use foldhash::HashSet;
     use semver::Version;
     use semver::VersionReq;
 
     use super::FixupConfigFile;
+    use crate::unused::UnusedFixups;
 
     #[test]
     fn test_parse_resolver_dependency_fixup() {
@@ -849,6 +893,92 @@ narrow_to = "^0.10"
         assert!(
             err.to_string()
                 .contains("fixups are not allowed to be platform-specific")
+        );
+    }
+
+    #[test]
+    fn test_unused_conditional_fixup() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "=1.0.0")']
+cfgs = ["evaluated_and_matched"]
+
+['cfg(version = "=2.0.0")']
+cfgs = ["evaluated_never_matched"]
+
+['cfg(version = "=3.0.0")']
+cfgs = ["never_evaluated"]
+
+['cfg(version = "<0.5")']
+cfgs = ["maybe_inapplicable"]
+maybe_inapplicable = true
+
+['cfg(version = "<0.4")']
+error = "implicitly maybe inapplicable"
+"#,
+        )
+        .unwrap();
+
+        let config = FixupConfigFile::load(tempdir.path().to_owned()).unwrap();
+        let [
+            matched,
+            unmatched,
+            _never_evaluated,
+            maybe_inapplicable,
+            error,
+        ] = &config.platform_fixup[..]
+        else {
+            panic!("expected 5 conditional fixups");
+        };
+        matched.evaluated.store(true, Ordering::Relaxed);
+        matched.used.store(true, Ordering::Relaxed);
+        for fixup in [unmatched, maybe_inapplicable, error] {
+            fixup.evaluated.store(true, Ordering::Relaxed);
+        }
+
+        let mut unused = UnusedFixups::new();
+        config.collect_unused("pkg", &HashSet::default(), &HashSet::default(), &mut unused);
+
+        let conditionals: Vec<_> = unused.conditionals.values().collect();
+        assert_eq!(
+            conditionals,
+            [&(5, r#"'cfg(version = "=2.0.0")'"#.to_owned())],
+            "only the section that was evaluated but never matched, and is not marked maybe_inapplicable or error, is unused",
+        );
+    }
+
+    #[test]
+    fn test_conditional_resolver_fixup_used_by_locked_version() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "3")'.resolver.dependencies]
+chrono.narrow_to = "0.4"
+
+['cfg(version = "4")'.resolver.dependencies]
+chrono.narrow_to = "0.4"
+"#,
+        )
+        .unwrap();
+
+        let config = FixupConfigFile::load(tempdir.path().to_owned()).unwrap();
+        for fixup in &config.platform_fixup {
+            fixup.evaluated.store(true, Ordering::Relaxed);
+        }
+
+        let locked_version = Version::new(3, 2, 0);
+        let locked_versions = HashSet::from_iter([&locked_version]);
+        let mut unused = UnusedFixups::new();
+        config.collect_unused("pkg", &HashSet::default(), &locked_versions, &mut unused);
+
+        let conditionals: Vec<_> = unused.conditionals.values().collect();
+        assert_eq!(
+            conditionals,
+            [&(5, r#"'cfg(version = "4")'"#.to_owned())],
+            "a resolver fixup matching a locked version is used even if that version is never buckified",
         );
     }
 

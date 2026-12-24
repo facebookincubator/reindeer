@@ -1904,11 +1904,19 @@ pub(crate) fn buckify(
             .or_insert_with(HashSet::default)
             .insert(pkgid.version());
     }
+    let mut locked_packages = HashMap::default();
+    for package in &context.lockfile.packages {
+        locked_packages
+            .entry(package.name.as_str())
+            .or_insert_with(HashSet::default)
+            .insert(&package.version);
+    }
     let mut unused = UnusedFixups::new();
-    let no_public_versions = HashSet::default();
+    let no_versions = HashSet::default();
     for (name, fixup) in &**fixups {
-        let public_versions = public_packages.get(name).unwrap_or(&no_public_versions);
-        fixup.collect_unused(name, public_versions, &mut unused);
+        let public_versions = public_packages.get(name).unwrap_or(&no_versions);
+        let locked_versions = locked_packages.get(name).unwrap_or(&no_versions);
+        fixup.collect_unused(name, public_versions, locked_versions, &mut unused);
     }
     unused.check()?;
 

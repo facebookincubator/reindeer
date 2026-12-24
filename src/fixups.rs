@@ -167,6 +167,7 @@ impl<'meta> Fixups<'meta> {
         configs.push(&self.fixup_config.base);
 
         for fixup in &self.fixup_config.platform_fixup {
+            fixup.evaluated.store(true, Ordering::Relaxed);
             if fixup.platform.eval(
                 &self.config.platform[platform_name],
                 Some(&self.package.version),
@@ -187,9 +188,14 @@ impl<'meta> Fixups<'meta> {
         configs.push(&self.fixup_config.base);
 
         for fixup in &self.fixup_config.platform_fixup {
-            if let Some(true) = fixup.platform.eval_only_version(&self.package.version) {
-                fixup.mark_used(&self.package.version);
-                configs.push(fixup);
+            match fixup.platform.eval_only_version(&self.package.version) {
+                Some(true) => {
+                    fixup.evaluated.store(true, Ordering::Relaxed);
+                    fixup.mark_used(&self.package.version);
+                    configs.push(fixup);
+                }
+                Some(false) => fixup.evaluated.store(true, Ordering::Relaxed),
+                None => {}
             }
         }
 

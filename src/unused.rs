@@ -23,6 +23,9 @@ pub struct UnusedFixups {
     // key = (pkg, byte offset)
     // value = line
     pub visibilities: BTreeMap<(String, usize), usize>,
+    // key = (pkg, byte offset)
+    // value = (line, cfg)
+    pub conditionals: BTreeMap<(String, usize), (usize, String)>,
 }
 
 impl UnusedFixups {
@@ -31,6 +34,7 @@ impl UnusedFixups {
             buildscripts: BTreeMap::new(),
             globs: BTreeMap::new(),
             visibilities: BTreeMap::new(),
+            conditionals: BTreeMap::new(),
         }
     }
 
@@ -39,8 +43,13 @@ impl UnusedFixups {
             buildscripts,
             globs,
             visibilities,
+            conditionals,
         } = &self;
-        if buildscripts.is_empty() && globs.is_empty() && visibilities.is_empty() {
+        if buildscripts.is_empty()
+            && globs.is_empty()
+            && visibilities.is_empty()
+            && conditionals.is_empty()
+        {
             Ok(())
         } else {
             Err(anyhow::Error::new(self))
@@ -89,6 +98,20 @@ impl Display for UnusedFixups {
                 write!(
                     formatter,
                     "\nfixups/{pkg}/fixups.toml line {line}: only public packages can have a visibility fixup",
+                )?;
+            }
+            needs_blank_line_between_sections = true;
+        }
+
+        if !self.conditionals.is_empty() {
+            if needs_blank_line_between_sections {
+                formatter.write_str("\n\n")?;
+            }
+            formatter.write_str("Unused conditional fixups:")?;
+            for ((pkg, _offset), (line, cfg)) in &self.conditionals {
+                write!(
+                    formatter,
+                    "\nfixups/{pkg}/fixups.toml line {line}: {cfg} does not match any version or platform of this package",
                 )?;
             }
         }
