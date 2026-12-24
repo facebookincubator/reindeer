@@ -82,11 +82,16 @@ impl FixupConfigFile {
             .and_then(|de| de.deserialize_map(visitor))
             .with_context(|| format!("Failed to parse {}", fixup_path.display()))?;
 
-        if fixup_config.base.maybe_inapplicable {
-            return Err(anyhow::Error::msg(
-                "`maybe_inapplicable` is only allowed inside a conditional fixup",
-            ))
-            .with_context(|| format!("Failed to parse {}", fixup_path.display()));
+        for (field, present) in [
+            ("maybe_inapplicable", fixup_config.base.maybe_inapplicable),
+            ("error", fixup_config.base.error.is_some()),
+        ] {
+            if present {
+                return Err(anyhow::anyhow!(
+                    "`{field}` is only allowed inside a conditional fixup",
+                ))
+                .with_context(|| format!("Failed to parse {}", fixup_path.display()));
+            }
         }
 
         for fixup in iter::once(&fixup_config.base).chain(&fixup_config.platform_fixup) {
@@ -122,6 +127,7 @@ impl FixupConfigFile {
                     resolver: _,
                     // Fields that are allowed to be platform-specific:
                     maybe_inapplicable: _,
+                    error: _,
                     extra_srcs: _,
                     omit_srcs: _,
                     rustc_flags: _,
@@ -175,6 +181,19 @@ impl FixupConfigFile {
             )
             .filter_map(|fixup| fixup.precise_srcs)
             .last()
+    }
+
+    /// Line number and message of every `error` fixup that applied to some
+    /// version of the crate.
+    pub fn applied_errors(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.platform_fixup.iter().filter_map(|fixup| {
+            let error = fixup.error.as_ref()?;
+            if !fixup.used.load(Ordering::Relaxed) {
+                return None;
+            }
+            let line = self.toml[..error.span().start].split('\n').count();
+            Some((line, error.get_ref().as_str()))
+        })
     }
 
     pub fn collect_unused(
@@ -337,6 +356,10 @@ pub struct FixupConfig {
     /// never true for any version or platform of the crate.
     #[serde(default)]
     pub maybe_inapplicable: bool,
+
+    /// Fail buckification if this conditional fixup applies to any version of
+    /// the crate on any platform.
+    pub error: Option<Spanned<String>>,
 
     /// Extra src globs, rooted in manifest dir for package
     #[serde(default)]
@@ -678,6 +701,7 @@ where
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::atomic::Ordering;
 
     use semver::Version;
     use semver::VersionReq;
@@ -762,6 +786,45 @@ narrow_to = "^0.10"
         assert!(
             format!("{err:#}").contains("only allowed inside a conditional fixup"),
             "unexpected error: {err:#}",
+        );
+    }
+
+    #[test]
+    fn test_error_outside_conditional_is_rejected() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(tempdir.path().join("fixups.toml"), "error = \"nope\"\n").unwrap();
+
+        let err = FixupConfigFile::load(tempdir.path().to_owned()).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("`error` is only allowed inside a conditional fixup"),
+            "unexpected error: {err:#}",
+        );
+    }
+
+    #[test]
+    fn test_applied_errors() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            r#"
+['cfg(version = "<0.62")']
+error = "Old bindgen is incompatible with LLVM 16+"
+
+['cfg(version = "<0.50")']
+error = "Not applied"
+"#,
+        )
+        .unwrap();
+
+        let config = FixupConfigFile::load(tempdir.path().to_owned()).unwrap();
+        config.platform_fixup[0].used.store(true, Ordering::Relaxed);
+
+        let errors: Vec<_> = config.applied_errors().collect();
+        assert_eq!(
+            errors,
+            [(3, "Old bindgen is incompatible with LLVM 16+")],
+            "only the error fixup that was applied is reported, at the line of its `error` key",
         );
     }
 }

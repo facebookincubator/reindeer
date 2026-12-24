@@ -1881,8 +1881,22 @@ pub(crate) fn buckify(
     let rules = do_buckify(&context)?;
     buckify_diagnostic(format_args!("rules generated count={}", rules.len()));
 
-    // Report unused fixups
     let fixups = &context.fixups.lock();
+
+    // Report conditional fixups that are configured to be an error
+    let errors: Vec<String> = fixups
+        .iter()
+        .flat_map(|(name, fixup)| {
+            fixup.applied_errors().map(move |(line, message)| {
+                format!("fixups/{name}/fixups.toml line {line}: {message}")
+            })
+        })
+        .collect();
+    if !errors.is_empty() {
+        bail!("Fixup errors:\n{}", errors.join("\n"));
+    }
+
+    // Report unused fixups
     let mut public_packages = HashMap::default();
     for pkgid in context.index.public_packages.keys() {
         public_packages
