@@ -82,6 +82,13 @@ impl FixupConfigFile {
             .and_then(|de| de.deserialize_map(visitor))
             .with_context(|| format!("Failed to parse {}", fixup_path.display()))?;
 
+        if fixup_config.base.maybe_inapplicable {
+            return Err(anyhow::Error::msg(
+                "`maybe_inapplicable` is only allowed inside a conditional fixup",
+            ))
+            .with_context(|| format!("Failed to parse {}", fixup_path.display()));
+        }
+
         for fixup in iter::once(&fixup_config.base).chain(&fixup_config.platform_fixup) {
             if fixup.platform.uses_cfg_other_than_version() && !fixup.resolver.is_empty() {
                 return Err(anyhow::Error::msg(
@@ -114,6 +121,7 @@ impl FixupConfigFile {
                     target_compatible_with_select: None,
                     resolver: _,
                     // Fields that are allowed to be platform-specific:
+                    maybe_inapplicable: _,
                     extra_srcs: _,
                     omit_srcs: _,
                     rustc_flags: _,
@@ -324,6 +332,11 @@ pub struct FixupConfig {
     /// Narrow ambiguous dependency requirements during deterministic Cargo resolution.
     #[serde(default)]
     pub(crate) resolver: ResolverFixups,
+
+    /// Suppress the error for a conditional fixup whose cfg is evaluated but
+    /// never true for any version or platform of the crate.
+    #[serde(default)]
+    pub maybe_inapplicable: bool,
 
     /// Extra src globs, rooted in manifest dir for package
     #[serde(default)]
@@ -732,6 +745,23 @@ narrow_to = "^0.10"
         assert!(
             err.to_string()
                 .contains("fixups are not allowed to be platform-specific")
+        );
+    }
+
+    #[test]
+    fn test_maybe_inapplicable_outside_conditional_is_rejected() {
+        let tempdir = tempfile::tempdir().unwrap();
+        fs::write(
+            tempdir.path().join("fixups.toml"),
+            "maybe_inapplicable = true\n",
+        )
+        .unwrap();
+
+        let err = FixupConfigFile::load(tempdir.path().to_owned()).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("only allowed inside a conditional fixup"),
+            "unexpected error: {err:#}",
         );
     }
 }
