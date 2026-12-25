@@ -461,9 +461,9 @@ dependencies = [
 
 [[package]]
 name = "cargo-credential-wincred"
-version = "0.4.26"
+version = "0.4.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef800e2427d5ae8180407a95c31eac5f242a13065a0e95ee9cfa2f42550a1466"
+checksum = "ec19f09cc3e794e060ad94772342ffc92f224400f0e8be7c55956c9b6dd94142"
 dependencies = [
  "cargo-credential",
  "windows-sys 0.61.2",
