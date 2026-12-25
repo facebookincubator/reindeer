@@ -12,7 +12,7 @@ license = "MIT"
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 cargo = "0.102.0"
-cargo-util-terminal = "0.1.2"
+cargo-util-terminal = "0.1.4"
 cargo_toml = "1.0.1"
 clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 dunce = "1.0.5"
