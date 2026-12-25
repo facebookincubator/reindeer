@@ -451,9 +451,9 @@ dependencies = [
 
 [[package]]
 name = "cargo-credential-macos-keychain"
-version = "0.4.26"
+version = "0.4.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "daf279a812ba09450e150152a6cfdff65431a7b8692ea90167e30fd03a35ba70"
+checksum = "f591e5f770157f33edd86ae635f984ab3e36bc4364535907bf05021bfa3ae6cf"
 dependencies = [
  "cargo-credential",
  "security-framework",
