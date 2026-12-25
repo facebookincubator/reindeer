@@ -440,9 +440,9 @@ dependencies = [
 
 [[package]]
 name = "cargo-credential-libsecret"
-version = "0.5.11"
+version = "0.5.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8db81e53925d0c8b7d1728fc884518d35e0b292873ef4c52447a3e807fade873"
+checksum = "9a00ea873f6a5b5708ac61e4fb1af83a099ccb378e815cc2bd7c15b7f6ded8d3"
 dependencies = [
  "anyhow",
  "cargo-credential",
