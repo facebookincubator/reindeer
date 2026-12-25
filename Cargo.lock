@@ -802,9 +802,9 @@ dependencies = [
 
 [[package]]
 name = "crates-io"
-version = "0.41.3"
+version = "0.41.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54c254dab5d7e143a186ed2797d71c2c5a8f54ed0f492c9b33b4eb49208248cb"
+checksum = "10a77e0d91c0c004cdb873cb48cc839a817971bc4eb6f856aa818487150782f4"
 dependencies = [
  "http",
  "percent-encoding",
